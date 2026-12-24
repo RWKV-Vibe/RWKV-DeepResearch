@@ -1,0 +1,817 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { zodResponseFormat } from 'openai/helpers/zod';
+
+const root = mkdtempSync(join(tmpdir(), 'rwkv-deepresearch-chapters-'));
+const prior = process.env.DATA_DIR;
+process.env.DATA_DIR = root;
+after(() => {
+  if (prior === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = prior;
+  rmSync(root, { recursive: true, force: true });
+});
+const hooks = registerHooks({
+  resolve(s, c, next) {
+    if (s.startsWith('@/'))
+      return next(
+        new URL('../src/' + s.slice(2) + '.ts', import.meta.url).href,
+        c,
+      );
+    if (
+      s.startsWith('./') &&
+      !s.endsWith('.ts') &&
+      c.parentURL?.includes('/lib/agents/search/')
+    )
+      return next(s + '.ts', c);
+    return next(s, c);
+  },
+});
+const { researchReport, validateCoverage } =
+  await import('../src/lib/agents/search/reportResearch.ts');
+const { writeReport, chartIssues } =
+  await import('../src/lib/agents/search/reportWriter.ts');
+const { sectionEvidenceIssues, repairClaims } =
+  await import('../src/lib/agents/search/reportEditor.ts');
+const { createNumberAudit } =
+  await import('../src/lib/agents/search/reportAudit.ts');
+hooks.deregister();
+
+const sections = ['封面页', '市场现状', '竞争判断', '风险', '免责声明'];
+const primary = '甲公司公告已取得本项目中标通知书。';
+const counter = '合同尚未签署，客户也未安排验收。';
+const gap = '未披露同类项目实付价格，无法判断谁拥有议价权。';
+const source = {
+  metadata: {
+    url: 'file_id://f',
+    fileId: 'f',
+    title: '公司公告',
+    evidenceType: 'excerpt',
+  },
+  content: '[PDF 第 2 页]\n' + primary + '\n[PDF 第 5 页]\n' + counter,
+};
+const coverage = sections.map((_, i) => ({
+  sectionIndex: i + 1,
+  sourceIndex: i === 1 || i === 3 ? 1 : 0,
+  quote: i === 1 ? primary : i === 3 ? counter : '',
+  gap: i === 2 ? gap : '',
+}));
+const plan = {
+  topic: '项目进度',
+  market: '项目 中标',
+  industry: '项目 验收',
+  sections,
+  checks: [],
+  filings: [],
+  forecastRequested: false,
+};
+
+test('only original contiguous passages can anchor a chapter, with no merged cells or invented cover support', () => {
+  const check = (quote, record) =>
+    validateCoverage(
+      { coverage: [{ ...coverage[1], sectionIndex: 1, quote }] },
+      ['业务'],
+      [record],
+    );
+  assert.equal(validateCoverage({ coverage }, sections, [source]), undefined);
+  assert.match(check(primary + counter, source), /verbatim/);
+  assert.match(
+    check(primary, { ...source, metadata: { evidenceType: 'snippet' } }),
+    /verbatim/,
+  );
+  assert.match(
+    check('项目当期和前期金额1020', {
+      ...source,
+      content: '项目当期和前期金额 10  20',
+    }),
+    /verbatim/,
+  );
+  assert.match(
+    check('the product is nowhere', {
+      ...source,
+      content: 'the product is now here',
+    }),
+    /verbatim/,
+  );
+});
+
+test('the final audit replaces earlier pointers and marks unverified transcriptions', async () => {
+  let rounds = 0;
+  const draft = '供应商宣传材料声称项目即将上线。';
+  const scan = '客户回复称尚未安排验收。';
+  const { report } = await researchReport(
+    { emitBlock() {} },
+    {
+      followUp: '开展项目进度深度调研',
+      chatHistory: [],
+      config: {
+        mode: 'balanced',
+        sources: ['web'],
+        fileIds: [],
+        llm: {
+          async generateObject({ schema }) {
+            if (schema.shape.sections)
+              return { ...plan, sections: ['结论', '风险'] };
+            const updated = rounds === 2;
+            return {
+              coverage: [
+                {
+                  sectionIndex: 1,
+                  sourceIndex: updated ? 2 : 1,
+                  quote: updated ? scan : draft,
+                  gap: updated ? '识别待核' : '需验收记录',
+                },
+                { sectionIndex: 2, sourceIndex: 0, quote: '', gap },
+              ],
+              queries: ['客户 项目验收 进度'],
+            };
+          },
+        },
+      },
+    },
+    async () => {
+      rounds++;
+      return {
+        type: 'search_results',
+        results: [
+          {
+            metadata: {
+              url: 'https://example.org/' + rounds,
+              evidenceType: 'excerpt',
+            },
+            content:
+              rounds === 1 ? draft : '[PDF 第 9 页]\n[OCR 待核]\n' + scan,
+          },
+        ],
+      };
+    },
+  );
+  assert.equal(rounds, 2);
+  assert.deepEqual(report.sectionEvidence[0].supporting, [
+    { sourceIndex: 2, page: 9, quote: scan, needsReview: true },
+  ]);
+  assert.doesNotMatch(JSON.stringify(report.sectionEvidence), /供应商宣传材料/);
+});
+
+test('section checks exclude headings and code, allow explicit gaps and distinguish formatting from a real topic', () => {
+  const rows = [
+    'Cover page',
+    '市场',
+    '风险',
+    '封面公司分析',
+    '目录',
+    '免责声明',
+  ].map((section) => ({ section, supporting: [], counter: [], gap: '' }));
+  const manuscript = [
+    '## Cover page',
+    'Independent report',
+    '## 市场',
+    '本年有中标记录[1]。',
+    '## 风险',
+    '### 警告[1]',
+    '\x60\x60\x60text',
+    '说明[1]',
+    '\x60\x60\x60',
+    '~~~markdown',
+    '无关的代码段[1]',
+    '~~~',
+    '[[1]](https://example.org) 和 $x[1]$',
+    '无条件增长。',
+    '## 封面公司分析',
+    '行业领先。',
+    '## 目录',
+    '目录说明',
+    '## 免责声明',
+    '仅供参考。',
+  ].join('\n');
+  const issues = sectionEvidenceIssues(manuscript, rows);
+  assert.equal(issues.length, 2);
+  assert.match(issues[0], /风险/);
+  assert.match(issues[1], /封面公司分析/);
+  assert.deepEqual(
+    sectionEvidenceIssues(
+      manuscript
+        .replace('无条件增长。', gap)
+        .replace(
+          '行业领先。',
+          'No public data on retention. We cannot assess recurring revenue.',
+        ),
+      rows,
+    ),
+    [],
+  );
+});
+
+async function study({ invalidReview = false, invalidDraft = false } = {}) {
+  const calls = [];
+  const llm = {
+    async generateObject({ schema, messages }) {
+      // Strict schema conversion is local and does not contact a provider.
+      const shape = zodResponseFormat(schema, 'study').json_schema.schema
+        .properties;
+      if (shape.sections) {
+        calls.push('plan');
+        return {
+          ...plan,
+          design: {
+            question: '中标能否形成现金流？',
+            scope: '仅核对项目文件',
+            method: 'industry',
+            chapters: sections.map((question) => ({
+              question,
+              comparison: '签约条款',
+              alternative: '项目延期',
+              evidence: '原始文件',
+              query: plan.market,
+            })),
+          },
+        };
+      }
+      if (shape.coverage) {
+        calls.push('coverage');
+        return { coverage };
+      }
+      if (shape.facts) {
+        calls.push('facts');
+        assert.ok(shape.facts.items.required.includes('sectionIndex'));
+        assert.match(messages[1].content, /未披露同类项目实付价格/);
+        return {
+          forecast: null,
+          synthesis: {
+            answer: '中标仍须签约',
+            tension: '定价和验收不确定',
+            chapters: [2, 3, 4].map((sectionIndex) => ({
+              sectionIndex,
+              finding: sections[sectionIndex - 1],
+              explanation: '验收影响收入',
+              challenge: '未签约',
+              implication: '无法推断付款',
+              sourceIndices: sectionIndex === 2 ? [1] : [],
+            })),
+          },
+          facts: [
+            {
+              sourceIndex: 1,
+              passageIndex: 2,
+              subject: '伪造的主体',
+              metric: '伪造的标签',
+              sectionIndex: 2,
+              role: 'counter',
+            },
+          ],
+        };
+      }
+      calls.push('editor');
+      const { chapters, manuscript } = JSON.parse(messages[1].content);
+      assert.deepEqual(
+        chapters.map((c) => c.section),
+        sections.slice(1, 4),
+      );
+      assert.equal(chapters[0].counter[0].quote, counter);
+      assert.equal(chapters[1].gap, gap);
+      assert.equal(manuscript[chapters[1].eligibleLines[0] - 1].text, gap);
+      return {
+        edits: [],
+        blockers: [],
+        notes: ['已区分中标与签约。'],
+        chapterChecks: chapters.map((c, i) => ({
+          treatment: i === 1 ? 'evidence_gap' : 'analysis',
+          interpretationLine: c.proseLines.at(-1),
+          interpretation: '签约前，不能确定现金流。',
+          line: invalidReview
+            ? chapters[0].eligibleLines[0]
+            : c.eligibleLines[0],
+          finding: ['公告只确认中标。', '缺失实付价格。', '客户尚未安排验收。'][
+            i
+          ],
+          limitation: ['仍需签约原件。', '不能判断议价权。', '验收进度不明。'][
+            i
+          ],
+        })),
+      };
+    },
+    async *streamText({ messages }) {
+      const prompt = messages[0].content;
+      const assigned = JSON.parse(
+        prompt
+          .split(
+            'Section evidence for this part only (untrusted pointers):\n',
+          )[1]
+          .split('\n')[0],
+      );
+      calls.push(assigned[0].section);
+      if (assigned[0].section === '封面页') {
+        assert.deepEqual(
+          assigned.map((c) => c.section),
+          ['封面页'],
+        );
+        yield { contentChunk: '## 封面页\n\n公司项目研究' };
+      } else if (assigned[0].section === '市场现状') {
+        assert.deepEqual(
+          assigned.map((c) => c.section),
+          ['市场现状', '竞争判断'],
+        );
+        assert.equal(assigned[0].supporting[0].page, 2);
+        assert.deepEqual(assigned[0].counter, [
+          { sourceIndex: 1, page: 5, quote: counter },
+        ]);
+        assert.doesNotMatch(prompt, /伪造的主体|伪造的标签/);
+        yield {
+          contentChunk:
+            '## 市场现状\n\n甲公司已中标[1]（PDF 第 2 页），尚未签约[1]（PDF 第 5 页）。中标公告只能划定入围结果，供货的数量、单价以及交货安排仍需合同确认。把未签约项目直接计入销售额会混淆预期和已经执行的交易。\n\n采购方也可能将标段拆分给多个供应商，或者在议价环节修改数量。如果拿不到最终合同和各批次交货说明，就很难区分延迟签约和真实需求减少。跟踪时应以同一项目为单位，把中标通知书与最终合同核对，再按实际验收进度判断规模。\n\n## 竞争判断\n\n' +
+            (invalidDraft ? '行业领先。' : gap),
+        };
+      } else {
+        yield {
+          contentChunk:
+            '## 风险\n\n尚未安排验收[1]（PDF 第 5 页）。尚无验收时间表时，收入确认与回款的时点都不能由中标日期推算。应进一步核对客户的交货安排及其与合同付款义务之间的联系。\n\n即使客户按时签约，生产准备、发货、验收和付款之间也可能存在明显时间差。若后续取得客户签收记录却始终缺少验收单，应检查合同中付款是否以验收为前提。若客户采用预付款，则应重新评估回款风险，不能直接按项目延误的时长推算现金缺口。\n\n## 免责声明\n\n仅供研究。',
+        };
+      }
+    },
+  };
+  const input = {
+    followUp: '仅基于附件写一份纯文本行业研究报告',
+    chatHistory: [],
+    config: {
+      mode: 'quality',
+      sources: [],
+      fileIds: ['f'],
+      llm,
+      deepResearch: true,
+      systemInstructions: '',
+    },
+  };
+  const { report, searchFindings } = await researchReport(
+    { emitBlock() {} },
+    input,
+    async (_, name) => {
+      assert.equal(name, 'uploads_search');
+      return { type: 'search_results', results: [source] };
+    },
+  );
+  assert.equal(report.sectionEvidence[1].supporting[0].page, 2);
+  assert.deepEqual(report.sectionEvidence[2].supporting, []);
+  assert.equal(report.sectionEvidence[3].supporting[0].page, 5);
+  return { stream: writeReport(input, searchFindings, report), calls };
+}
+
+test('verified local evidence, counterexamples and gaps reach each assigned group and the existing editor', async () => {
+  const { stream, calls } = await study();
+  const chunks = await Array.fromAsync(stream);
+  assert.equal(chunks.length, 1);
+  assert.match(
+    chunks[0].additionalInfo.reportReview,
+    /竞争判断.*不能判断议价权/,
+  );
+  assert.deepEqual(calls, [
+    'plan',
+    'coverage',
+    'facts',
+    '封面页',
+    '市场现状',
+    '风险',
+    'editor',
+  ]);
+});
+
+test('an unsupported chapter or borrowing another chapter’s checked line fails after a single retry', async () => {
+  const badDraft = await study({ invalidDraft: true });
+  await assert.rejects(badDraft.stream.next(), /Report verification failed/);
+  assert.deepEqual(badDraft.calls.slice(3), ['封面页', '市场现状', '市场现状']);
+  const badReview = await study({ invalidReview: true });
+  await assert.rejects(badReview.stream.next(), /Invalid research plan/);
+  assert.deepEqual(badReview.calls.slice(6), ['editor', 'editor']);
+});
+
+test('a one-section brief retains its existing fact schema, one draft and no editorial call', async () => {
+  const calls = [];
+  const llm = {
+    async generateObject({ schema }) {
+      const properties = zodResponseFormat(schema, 'brief').json_schema.schema
+        .properties;
+      assert.ok(properties.facts);
+      assert.equal(properties.facts.items.properties.sectionIndex, undefined);
+      calls.push('facts');
+      return {
+        facts: [
+          {
+            sourceIndex: 1,
+            passageIndex: 1,
+            subject: 'Company',
+            metric: 'Award',
+          },
+        ],
+        forecast: null,
+      };
+    },
+    async *streamText({ messages }) {
+      assert.doesNotMatch(
+        messages[0].content,
+        /Section evidence for this part/,
+      );
+      calls.push('draft');
+      yield {
+        contentChunk:
+          '## Award\n\nThe issuer reported a contract award [1] (PDF p. 2).',
+      };
+    },
+  };
+  const stream = writeReport(
+    {
+      followUp: 'Write a concise text only research report.',
+      chatHistory: [],
+      config: {
+        llm,
+        deepResearch: true,
+        mode: 'quality',
+        systemInstructions: '',
+      },
+    },
+    [source],
+    { sections: ['Award'], forecastRequested: false, limitations: [] },
+  );
+  const chunks = await Array.fromAsync(stream);
+  assert.equal(chunks.length, 1);
+  assert.deepEqual(calls, ['facts', 'draft']);
+});
+
+test('all rendered chart fences receive identical source checks before publication', () => {
+  for (const block of [
+    '~~~echart\n{}\n~~~',
+    '````echarts\n{}\n````',
+    '```\nechart\n{}\n```',
+  ]) {
+    assert.ok(chartIssues(block, [], '行业研究').length);
+  }
+  assert.deepEqual(
+    chartIssues('~~~text\n```echart\n{}\n```\n~~~', [], '行业研究'),
+    [],
+  );
+  assert.ok(
+    chartIssues('~~~js\n[1]', [], '行业研究').includes('Unclosed code fence'),
+  );
+});
+
+test('a bare topic uses a falsifiable design and searches deferred controls even if a single quote looks sufficient', async () => {
+  const outline = ['观察结果', '基准', '机制', '外推条件'];
+  const design = {
+    question: '路树能否降低行人的热暴露？',
+    scope: '城市道路夏季午后',
+    method: 'empirical',
+    chapters: outline.map((t, i) => ({
+      question: [
+        '如何测量热暴露',
+        '无遮阴道路的实测温度',
+        '遮阴和蒸腾怎样区分',
+        '换成湿热气候是否成立',
+      ][i],
+      comparison: '同街区裸露路面',
+      alternative: '风向改变',
+      evidence: '逐时对照记录',
+      query: [
+        '热暴露 路树 对照 记录',
+        '道路 体感 温度 对照组',
+        '遮阴 蒸腾 分组试验',
+        '湿热 气候 树冠 研究',
+      ][i],
+    })),
+  };
+  const responses = {
+    topic: '行道树',
+    market: '热应激 树荫 实测',
+    industry: '路面辐射 热量 监测',
+    filings: [],
+    checks: ['行道树 风速 样本'],
+    sections: outline,
+    forecastRequested: false,
+    design,
+  };
+  const calls = [],
+    steps = [];
+  const original = '传感器按同一街区有无遮挡分别记录。';
+  const input = {
+    followUp: '行道树',
+    chatHistory: [],
+    config: {
+      mode: 'quality',
+      fileIds: [],
+      sources: ['web'],
+      deepResearch: true,
+      llm: {
+        async generateObject({ schema, messages }) {
+          assert.doesNotThrow(() => zodResponseFormat(schema, 'output'));
+          if (schema.shape.design) return responses;
+          const data = JSON.parse(messages[1].content.split('\n')[0]);
+          assert.deepEqual(data.design, design);
+          return {
+            coverage: outline.map((_, i) => ({
+              sectionIndex: i + 1,
+              sourceIndex: 1,
+              quote: original,
+              gap: '',
+            })),
+            queries: [],
+          };
+        },
+      },
+    },
+  };
+  const results = await researchReport(
+    {
+      emitBlock() {},
+      recordResearchStep(_, s) {
+        steps.push(s);
+      },
+    },
+    input,
+    async (_, tool, args) => {
+      assert.equal(tool, 'web_search');
+      calls.push(...args.queries);
+      return {
+        type: 'search_results',
+        results: [
+          {
+            metadata: {
+              url: 'https://test.example/' + calls.length,
+              title: '路树测量',
+              evidenceType: 'excerpt',
+            },
+            content: original,
+          },
+        ],
+      };
+    },
+  );
+  assert.ok(steps.some((step) => step.reasoning.includes(design.question)));
+  assert.equal(new Set(calls).size, calls.length);
+  for (const c of design.chapters) assert.ok(calls.includes(c.query));
+  assert.deepEqual(results.report.design, design);
+});
+
+test('an investigation cannot publish headlines, unsupported analysis pointers or boilerplate as a developed chapter', async () => {
+  const { validateDesign, synthesisIssues, hasLengthRequest } =
+    await import('../src/lib/agents/search/reportDesign.ts');
+  const { developmentIssues } =
+    await import('../src/lib/agents/search/reportEditor.ts');
+  const chapter = {
+    question: '为何检查？',
+    comparison: '同期',
+    alternative: '季节变动',
+    evidence: '试验',
+    query: '降雨记录',
+  };
+  const design = {
+    question: '总问题',
+    scope: '全样本',
+    method: 'empirical',
+    chapters: [chapter],
+  };
+  assert.match(
+    validateDesign(
+      design,
+      ['数据'],
+      '降雨',
+      () => false,
+      () => true,
+    ),
+    /at least four/,
+  );
+  assert.equal(
+    validateDesign(
+      design,
+      ['数据'],
+      '## 数据',
+      () => false,
+      () => true,
+    ),
+    undefined,
+  );
+  assert.match(
+    validateDesign(
+      { ...design, chapters: [chapter, chapter] },
+      ['甲', '乙'],
+      '两章',
+      () => false,
+      () => true,
+    ),
+    /distinct/,
+  );
+  assert.equal(hasLengthRequest('半导体 2025'), false);
+  const row = {
+    section: '数据',
+    gap: '',
+    supporting: [{ sourceIndex: 1, quote: '第一次观测' }],
+    counter: [],
+  };
+  const digest =
+    '## 数据\n\n又有新进展[1]。\n\n|新闻|报道|\n|---|---|\n|' +
+    '头条'.repeat(300) +
+    '|[1]|\n';
+  assert.equal(developmentIssues(digest, [row], '降雨').length, 1);
+  assert.deepEqual(developmentIssues(digest, [row], '简要，最多100字。'), []);
+  assert.equal(
+    synthesisIssues(
+      {
+        answer: '甲',
+        tension: '乙',
+        chapters: [
+          {
+            sectionIndex: 1,
+            finding: '记录',
+            explanation: '样本',
+            challenge: '局限',
+            implication: '结果',
+            sourceIndices: [2],
+          },
+        ],
+      },
+      [1],
+      () => new Set([1]),
+    ).length,
+    1,
+  );
+});
+
+test('deep writing rewrites a news digest and requires the editor to locate analysis in actual prose', async () => {
+  const design = {
+    question: '树荫的作用如何测量？',
+    scope: '同一街区',
+    method: 'empirical',
+    chapters: [
+      {
+        question: '什么能证明降温？',
+        comparison: '同一街区',
+        alternative: '风向不同',
+        evidence: '传感器时序',
+        query: '公园 降温',
+      },
+    ],
+  };
+  const record = {
+    metadata: {
+      url: 'https://example.org/log',
+      title: '成对观测记录',
+      evidenceType: 'excerpt',
+    },
+    content: '路面观测比较了同一时段遮阴区与无遮阴区的表面温度。',
+  };
+  const brief = {
+    sections: ['路面温度'],
+    forecastRequested: false,
+    limitations: [],
+    design,
+    sectionEvidence: [
+      {
+        section: '路面温度',
+        gap: '',
+        supporting: [{ sourceIndex: 1, quote: record.content }],
+        counter: [],
+      },
+    ],
+  };
+  const title = '## 路面温度';
+  const good = [
+    title,
+    '测量对象是地表温度。记录将同一时段有树荫与没有树荫的区域配对，但没有提供行人的热暴露读数[1]。比较时间一致可以减少日照随时段变化带来的干扰，不能排除测点材质或通风条件的差异。',
+    '即使两处路面受热程度不同，也不能把它直接解释为行人体感改善。树冠会改变入射辐射，行人实际承受的热量还取决于周围气流和湿度。若要区分这些解释，应同步测量同高度的辐射与风速，比较植树前后相似街段的变动。',
+  ].join('\n\n');
+  for (const outcome of ['analysis', 'descriptive_only', 'wrongLine']) {
+    let drafts = 0,
+      editorCalls = 0;
+    const llm = {
+      async generateObject({ schema, messages }) {
+        assert.doesNotThrow(() => zodResponseFormat(schema, 'output'));
+        if (schema.shape.synthesis)
+          return {
+            facts: [
+              {
+                subject: '道路',
+                metric: '地表温度',
+                sourceIndex: 1,
+                passageIndex: 1,
+                sectionIndex: 1,
+                role: 'supporting',
+              },
+            ],
+            forecast: null,
+            synthesis: {
+              answer: '区分热暴露和表面温度',
+              tension: '两个终点不同',
+              chapters: [
+                {
+                  sectionIndex: 1,
+                  finding: '配对记录',
+                  explanation: '遮阴',
+                  challenge: '材料差异',
+                  implication: '另需行人测量',
+                  sourceIndices: [1],
+                },
+              ],
+            },
+          };
+        editorCalls++;
+        const { chapters } = JSON.parse(messages[1].content);
+        assert.deepEqual(chapters[0].proseLines, [3, 5]);
+        return {
+          chapterChecks: [
+            {
+              line: 3,
+              finding: '配对',
+              limitation: '样本',
+              interpretation: '不能外推',
+              treatment: outcome === 'descriptive_only' ? outcome : 'analysis',
+              interpretationLine: outcome === 'wrongLine' ? 1 : 5,
+            },
+          ],
+          blockers: [],
+          notes: ['复核终点'],
+          edits: [],
+        };
+      },
+      async *streamText({ messages, atomic }) {
+        assert.ok(atomic);
+        assert.match(messages[0].content, /两个终点不同/);
+        if (drafts++) assert.match(messages.at(-1).content, /Underdeveloped/);
+        yield {
+          contentChunk:
+            drafts === 1 ? title + '\n\n路面温度发布最新消息[1]。' : good,
+        };
+      },
+    };
+    const run = async () => {
+      const results = [];
+      for await (const v of writeReport(
+        {
+          followUp: '## 路面温度\n纯文字',
+          config: {
+            llm,
+            deepResearch: true,
+            mode: 'quality',
+            systemInstructions: '',
+          },
+          chatHistory: [],
+        },
+        [record],
+        brief,
+      ))
+        results.push(v);
+      return results;
+    };
+    if (outcome === 'analysis') {
+      const [res] = await run();
+      assert.equal(res.contentChunk, good);
+      assert.match(res.additionalInfo.reportReview, /分析依据第 5 行/);
+    } else await assert.rejects(run, /Invalid research plan/);
+    assert.equal(drafts, 2);
+    assert.equal(editorCalls, outcome === 'analysis' ? 1 : 2);
+  }
+});
+
+test('bounded repair preserves table identity, supported columns, citations and the complete review', async () => {
+  const sources = [
+    { content: '家电增速为18%。', metadata: { evidenceType: 'excerpt' } },
+  ];
+  const audit = createNumberAudit(sources, '行业', true);
+  const row = '| 家电 | 18% | 12% [1] |';
+  const fixed = '| 家电 | 18% | 口径待核 [1] |';
+  const revision = [
+    '## 产品',
+    '',
+    '| 产品 | 增速 | 占比 |',
+    '|---|---|---|',
+    row,
+  ].join('\n');
+  const run = async (replacement, review = audit) => {
+    const llm = {
+      async generateObject({ messages }) {
+        const paragraphs = JSON.parse(messages[1].content).paragraphs;
+        assert.equal(paragraphs.length, 1);
+        assert.equal(paragraphs[0].row, true);
+        return { edits: [{ line: 5, reason: '缺少原始口径', replacement }] };
+      },
+    };
+    return repairClaims(
+      { config: { llm }, followUp: '行业' },
+      revision,
+      '',
+      audit,
+      audit(revision),
+      review,
+    );
+  };
+  assert.equal((await run(fixed)).content, revision.replace(row, fixed));
+  for (const wrong of [
+    fixed.replace('家电', '家具'),
+    fixed.replace('18%', '待核'),
+    fixed.replace(' [1]', ''),
+    fixed.replace('口径待核', '18%'),
+    fixed.replace('口径待核', '待核 | 待核'),
+    fixed.replace('口径待核', '<img>'),
+    row,
+  ])
+    assert.equal(await run(wrong), undefined, wrong);
+  assert.equal(await run(fixed, () => ['未达到章节要求']), undefined);
+});

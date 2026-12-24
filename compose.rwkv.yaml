@@ -1,0 +1,17 @@
+name: rwkv-deepresearch
+services:
+  web:
+    build:
+      context: .
+    environment:
+      RWKV_API_KEY: ${RWKV_API_KEY:?Set RWKV_API_KEY in .env.local}
+      SEARXNG_API_URL: ${SEARXNG_API_URL:-http://127.0.0.1:8080}
+      RWKV_WEB_VISION: "0"
+    ports:
+      - "127.0.0.1:${RWKV_PORT:-3000}:3000"
+    volumes:
+      - data:/home/rwkv-deepresearch/data
+    restart: unless-stopped
+
+volumes:
+  data:

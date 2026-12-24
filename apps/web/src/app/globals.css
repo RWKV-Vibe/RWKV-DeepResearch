@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: 'PP Editorial';
+  src: url('/fonts/pp-ed-ul.otf') format('opentype');
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  .overflow-hidden-scrollable {
+    -ms-overflow-style: none;
+  }
+
+  .overflow-hidden-scrollable::-webkit-scrollbar {
+    display: none;
+  }
+
+  body {
+    @apply bg-light-primary text-neutral-900 dark:bg-dark-primary dark:text-neutral-100;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(128 128 128 / 30%) transparent;
+  }
+
+  :is(button, a, summary):focus-visible {
+    outline: 2px solid #5184e7;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .icon-button {
+    @apply inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-white;
+  }
+
+  .conversation-column {
+    @apply mx-auto w-full max-w-[808px] px-4 sm:px-7;
+  }
+}
+
+@layer utilities {
+  .line-clamp-2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
+@media (pointer: coarse) {
+  select,
+  textarea,
+  input {
+    font-size: 16px !important;
+  }
+}

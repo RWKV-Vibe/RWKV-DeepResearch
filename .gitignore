@@ -1,0 +1,48 @@
+# Node.js
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Build output
+.next/
+out/
+dist/
+
+# IDE/Editor specific
+.vscode/
+.idea/
+*.iml
+
+# Only the repository root .env contains shared, non-secret defaults.
+.env
+!/.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Config files
+config.toml
+
+# Log files
+logs/
+*.log
+
+# Testing
+/coverage/
+
+# Miscellaneous
+.DS_Store
+Thumbs.db
+
+# Db
+db.sqlite
+/searxng
+
+certificates
+# App-local runtime output if Next is started outside the workspace launcher
+/apps/web/data/
+*.tsbuildinfo
+
+# Locally generated research and test artifacts
+/output/

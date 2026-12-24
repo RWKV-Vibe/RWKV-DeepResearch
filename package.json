@@ -1,0 +1,37 @@
+{
+  "name": "rwkv-deepresearch",
+  "description": "基于 RWKV-7 G1n 13.3B 的深度研究工具。自动拆解复杂问题，并发检索网页，批量分析原文证据，生成带引用的中文研究报告，支持导出 PDF 和 Markdown。",
+  "repository": "https://github.com/RWKV-Vibe/RWKV-DeepResearch.git",
+  "private": true,
+  "version": "1.12.2",
+  "license": "MIT",
+  "packageManager": "pnpm@11.14.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "setup:search": "sh scripts/setup-search.sh",
+    "build": "pnpm --filter @rwkv-deepresearch/web build",
+    "start": "pnpm --filter @rwkv-deepresearch/web start",
+    "typecheck": "pnpm -r run typecheck",
+    "test:offline": "pnpm -r run test:offline",
+    "trace:report": "node scripts/run-report.mjs",
+    "trace:review": "node scripts/inspect-report.mjs",
+    "test:report": "pnpm --filter @rwkv-deepresearch/web test:report",
+    "test:vision": "pnpm --filter @rwkv-deepresearch/web test:vision",
+    "test:search": "pnpm --filter @rwkv-deepresearch/web test:search",
+    "test:pdf": "pnpm --filter @rwkv-deepresearch/pdf test:offline && pnpm --filter @rwkv-deepresearch/web test:pdf",
+    "test:charts": "pnpm --filter @rwkv-deepresearch/web test:charts",
+    "lint": "pnpm --filter @rwkv-deepresearch/web lint",
+    "format:write": "prettier . --write",
+    "test": "pnpm test:offline",
+    "setup:browser": "pnpm --filter @rwkv-deepresearch/web exec playwright install chromium --only-shell",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test:offline && pnpm build && pnpm test:report",
+    "verify:live": "node --import ./apps/web/scripts/env.mjs scripts/verify-live.mjs"
+  },
+  "devDependencies": {
+    "prettier": "^3.2.5",
+    "typescript": "^5.9.3"
+  }
+}

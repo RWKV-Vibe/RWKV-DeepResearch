@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+FROM node:24-trixie-slim AS dependencies
+WORKDIR /home/rwkv-deepresearch
+RUN npm install --global pnpm@11.14.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json ./apps/web/
+COPY packages/pdf/package.json ./packages/pdf/
+RUN pnpm install --frozen-lockfile
+
+FROM dependencies AS builder
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY tsconfig.base.json ./
+COPY apps/web ./apps/web
+COPY packages/pdf ./packages/pdf
+RUN pnpm build && test -f apps/web/.next/standalone/apps/web/server.js
+
+FROM node:24-trixie-slim AS runtime
+WORKDIR /home/rwkv-deepresearch
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
+    DATA_DIR=/home/rwkv-deepresearch HOSTNAME=0.0.0.0 PORT=3000 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# Install Chromium with the lockfile's CLI without shipping the build dependencies.
+RUN --mount=type=bind,from=dependencies,source=/home/rwkv-deepresearch,target=/workspace \
+    apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates fonts-noto-cjk tini \
+    && node /workspace/apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /home/rwkv-deepresearch/data /home/rwkv-deepresearch/uploads
+
+COPY --from=builder /home/rwkv-deepresearch/apps/web/.next/standalone/ ./
+
+EXPOSE 3000
+ENTRYPOINT ["tini", "-g", "--"]
+CMD ["node", "apps/web/server.js"]

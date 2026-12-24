@@ -1,0 +1,13 @@
+name: RWKV Deep Research Docker build
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t rwkv-deepresearch:local .

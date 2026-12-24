@@ -1,0 +1,2 @@
+include:
+  - compose.rwkv.yaml
