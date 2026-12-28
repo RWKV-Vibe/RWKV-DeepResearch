@@ -1,5 +1,6 @@
 import {factCheck} from "./fact-check.js";
 import {assignPassages,research,publicTopic,packet,cleanPlan,cleanCopy,sourcesFor,rules,type Evidence} from "./research.js";
+import {readCharts} from "./chart-reader.js";
 import {selectCharts} from "../renderer/charts.js";
 import {assignment,challengePrompt,challengeNotes} from "./specialists.js";
 import { editCopy } from "./editor.js";
@@ -199,6 +200,7 @@ export async function runPipeline(request: CreateRequest, onProgress?: ProgressF
     });
     progress("llm.page-planning", "done", `${plannings.length} pages · ${Date.now() - planningStart}ms`, { kind: "llm" });
 
+    let charts: ReturnType<typeof selectCharts> = new Map();
     if (useRwkv || evidence.length) {
       await editCopy(plannings, outline, evidence.length?request.prompt:brief, request.language, progress,evidence);
       await factCheck(plannings,outline,evidence,request.prompt,request.language,progress);
@@ -206,6 +208,11 @@ export async function runPipeline(request: CreateRequest, onProgress?: ProgressF
       for(const plan of plannings){
         cleanPlan(plan);
         outline.items[plan.pageIndex-1].title=plan.title;
+      }
+      if (useRwkv) {
+        charts = selectCharts(plannings, outline, request.prompt, styleSpec, request.language, evidence);
+        await readCharts(plannings, charts, request.language, progress);
+        for (const plan of plannings) cleanPlan(plan);
       }
       progress("edited","done",undefined,{snapshot:{outline,plans:plannings}});
       saveFile(runId, "outline.json", JSON.stringify(outline, null, 2));
@@ -233,7 +240,7 @@ export async function runPipeline(request: CreateRequest, onProgress?: ProgressF
           ? "DeepSeek 主 Agent 逐页生成 HTML。"
           : "Mock 渲染。",
     });
-    const charts=selectCharts(plannings,outline,request.prompt,styleSpec,request.language,evidence);
+
     const layouts = tasks.map(({planning,item}) => {
       if(!useRwkv)return null;
       const chart=charts.get(item.index);

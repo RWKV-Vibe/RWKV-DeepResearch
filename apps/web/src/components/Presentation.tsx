@@ -56,6 +56,7 @@ type State = {
   challenges?: Record<number, string>;
   tasks?: number;
   points?: Record<number, number>;
+  chartReview?: string;
   accepted?: number;
   checked?: number;
   review?: string;
@@ -155,6 +156,11 @@ export default function Presentation({
       if (e.step === 'research') {
         state.engine = e.status === 'start' ? 'DeepResearch' : 'DeepSeek';
         state.stage = e.message;
+      }
+      if (e.step === 'agent.readCharts') {
+        state.engine = 'RWKV 读图';
+        state.stage = e.message;
+        if (e.status === 'done') state.chartReview = e.message;
       }
       if (e.step === 'agent.facts') state.stage = e.message;
       if (e.step === 'agent.recheck') {
@@ -422,6 +428,7 @@ export default function Presentation({
             第 {n} 页补充案例　{content}
           </p>
         ))}
+      {view.chartReview && <p className="opacity-75">{view.chartReview}</p>}
       {view.warning && <p className="opacity-75">{view.warning}</p>}
       {view.result && (
         <div className="flex gap-5 font-medium underline-offset-4">

@@ -226,3 +226,68 @@ it('keeps explicit page requests attached to each group even with repeated time 
   expect(charts.get(2)?.series).toHaveLength(2);
   expect(charts.get(4)?.values).toEqual([4, 6]);
 });
+
+import { readCharts } from '../src/agent/chart-reader.js';
+import type { Chart } from '../src/renderer/charts.js';
+
+const comparison: Chart = {
+  kind: 'bar',
+  caption: '2027 年预测',
+  labels: ['Q1', 'Q2'],
+  unit: '%',
+  series: [
+    { name: '东', values: [15, 20] },
+    { name: '西', values: [7, 8] },
+  ],
+  ink: '',
+  accent: '',
+  background: '',
+};
+it('batches numeric charts and only appends grounded, comparable pairs', async () => {
+  const question = '2027年Q1和Q2采用相同的归属日期吗？';
+  const choices = [
+    { a: 1, b: 2, question },
+    { a: 1, b: 4, question },
+    { a: 1, b: 1, question },
+    { a: 1, b: 7, question },
+    { a: 1, b: 2, question: 'Q3是否改变了订单归属口径？' },
+    { a: 1, b: 2, question: '是否有９０%的用户来自新渠道？' },
+    { a: 1, b: 2, question: '同比上升是否源于渠道变化？' },
+    { a: 1, b: 3, question: '不同区域的统计时间是否一致？' },
+  ];
+  vi.mocked(rwkvComplete).mockResolvedValueOnce(
+    choices.map((c) => ({
+      ok: true,
+      text: JSON.stringify(c),
+      finishReason: null,
+    })),
+  );
+  const pages = choices.map((_, i) => ({
+    pageIndex: i + 1,
+    title: '预测',
+    speakerNotes: '原稿',
+  }));
+  const charts = new Map(pages.map((p) => [p.pageIndex, comparison]));
+  const progress = vi.fn();
+  await readCharts(pages as never, charts, 'zh', progress);
+  expect(vi.mocked(rwkvComplete).mock.lastCall![0]).toHaveLength(8);
+  expect(pages[0].speakerNotes).toContain('东 · Q1 15% / 东 · Q2 20%');
+  expect(pages[7].speakerNotes).toContain('东 · Q1 15% / 西 · Q1 7%');
+  expect(pages.slice(1, 7).every((p) => p.speakerNotes === '原稿')).toBe(true);
+  expect(progress.mock.lastCall![3].message).toContain('2/8');
+});
+it('skips diagrams and preserves notes on timeout', async () => {
+  const pages = [{ pageIndex: 1, speakerNotes: '原稿' }];
+  const progress = vi.fn();
+  await readCharts(
+    pages as never,
+    new Map([[1, { ...comparison, kind: 'flow' }]]),
+    'zh',
+    progress,
+  );
+  expect(progress).not.toHaveBeenCalled();
+  vi.mocked(rwkvComplete).mockRejectedValueOnce(new Error('timeout'));
+  await readCharts(pages as never, new Map([[1, comparison]]), 'zh', progress);
+  expect(pages[0].speakerNotes).toBe('原稿');
+  expect(progress.mock.lastCall![3].message).toContain('0/1');
+});
