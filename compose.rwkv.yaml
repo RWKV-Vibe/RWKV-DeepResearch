@@ -5,10 +5,17 @@ services:
       context: .
     environment:
       RWKV_API_KEY: ${RWKV_API_KEY:?Set RWKV_API_KEY in .env.local}
+      RWKV_BASE_URL: ${RWKV_BASE_URL:-}
+      RWKV_MODEL: ${RWKV_MODEL:-}
       SEARXNG_API_URL: ${SEARXNG_API_URL:-http://127.0.0.1:8080}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api-mi250-3.rwkvos.com/v1}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v41-flash}
+      RWKV_BATCH_SIZE: ${RWKV_BATCH_SIZE:-512}
+      RWKV_BATCH_CONCURRENCY: ${RWKV_BATCH_CONCURRENCY:-2}
       RWKV_WEB_VISION: "0"
     ports:
-      - "127.0.0.1:${RWKV_PORT:-3000}:3000"
+      - "${RWKV_PORT:-3000}:3000"
     volumes:
       - data:/home/rwkv-deepresearch/data
     restart: unless-stopped

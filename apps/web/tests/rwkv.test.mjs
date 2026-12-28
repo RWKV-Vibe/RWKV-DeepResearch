@@ -655,3 +655,24 @@ test('summary drops unsupported absolutes and unscoped percentages', async () =>
     premise,
   );
 });
+
+test('streams interleaved UTF-8 answer fragments and discards truncated final replies', async (t) => {
+  const events = [
+    {index:1,text:'乙'},
+    {index:0,text:'中'},
+    {index:0,text:'文',finish_reason:'stop'},
+    {index:1,text:'',finish_reason:'length'},
+  ];
+  const bytes = new TextEncoder().encode(events.map(c=>'data: '+JSON.stringify({choices:[c]})+'\r\n\r\n').join('')+'data: [DONE]\n');
+  t.mock.method(globalThis,'fetch',async (_,opts)=>{
+    assert.equal(JSON.parse(opts.body).stream,true);
+    return new Response(new ReadableStream({start(controller){
+      for(let i=0;i<bytes.length;i+=2)controller.enqueue(bytes.slice(i,i+2));
+      controller.close();
+    }}),{headers:{'content-type':'text/event-stream'}});
+  });
+  const parts=[];
+  const replies=await rwkvBatch(['a','b'],'test',20,5000,undefined,(i,text)=>parts.push([i,text]));
+  assert.deepEqual(parts,[[1,'乙'],[0,'中'],[0,'文']]);
+  assert.deepEqual(replies,['中文','']);
+});

@@ -48,6 +48,7 @@
   color: white;
 }
 .feed {
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -178,4 +179,31 @@
   right: 0;
   border: 0;
   z-index: 1;
+}
+
+.prompts {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px auto;
+}
+.prompts button {
+  padding: 6px 14px;
+  border: 1px solid #ffffff20;
+  border-radius: 20px;
+  color: #ccc;
+  font-size: 13px;
+}
+.prompts button:hover,
+.prompts button:focus-visible {
+  color: #ffb878;
+  background: #ff9e4412;
+  border-color: #ffad6966;
+}
+@media (max-width: 440px) {
+  .prompts button {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
 }

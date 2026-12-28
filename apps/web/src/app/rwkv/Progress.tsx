@@ -23,7 +23,9 @@ export function Progress({
   seconds: number;
 }) {
   const groups: { name: string; items: ResearchStep[] }[] = [];
+  const drafts = steps.filter((s) => s.delta);
   for (const step of steps) {
+    if (step.delta) continue;
     const name = ['start', 'plan', 'questions', 'terms'].includes(step.stage)
       ? '规划研究'
       : ['search', 'read', 'gaps'].includes(step.stage)
@@ -66,7 +68,7 @@ export function Progress({
                 ))}
               </ol>
             )}
-            <details className="group">
+            <details open={live} className="group">
               <summary className="flex cursor-pointer list-none items-center gap-2 hover:text-white">
                 <Icon size={15} />
                 <span>
@@ -121,6 +123,19 @@ export function Progress({
                 ))}
               </ol>
             </details>
+            {live && name === '整理报告' && drafts.length > 0 && (
+              <div className="space-y-4 text-[15px] leading-7 text-neutral-200">
+                <p className="text-xs text-neutral-400">
+                  生成中的草稿 · 待核对
+                </p>
+                {drafts.map((s) => (
+                  <div key={s.id}>
+                    <strong>{s.title}</strong>
+                    <p className="whitespace-pre-line">{s.detail}</p>
+                  </div>
+                ))}
+              </div>
+            )}
             {live && (
               <p role="status" className="mt-4 flex items-center gap-2">
                 <LoaderCircle size={14} className="animate-spin" />

@@ -6,6 +6,7 @@ import { downloadFile } from '@/components/MessageActions/downloadFile';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import {
+  Presentation as Slides,
   ArrowUpRight,
   Search as Magnifier,
   FileDown,
@@ -22,6 +23,9 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import styles from './Search.module.css';
+import { prompts } from './prompts';
+import { useFollowOutput } from '@/components/useFollowOutput';
+import Presentation from '@/components/Presentation';
 import { Progress } from './Progress';
 import {
   readResearch,
@@ -32,6 +36,7 @@ import type { rwkvResearch } from '@/lib/agents/search/rwkvResearch';
 type Result = Awaited<ReturnType<typeof rwkvResearch>>;
 const muted = 'text-neutral-400';
 type Turn = {
+  deck?: boolean;
   asked: string;
   steps: ResearchStep[];
   result?: Result;
@@ -75,6 +80,11 @@ export default function Search({
 }) {
   const [query, setQuery] = useState('');
   const [steps, setSteps] = useState<ResearchStep[]>([]);
+  const [ppt, setPpt] = useState(false);
+  const [deck, setDeck] = useState(false);
+  useEffect(() => {
+    setPpt(new URLSearchParams(location.search).get('mode') === 'ppt');
+  }, []);
   const [deep, setDeep] = useState(false);
   const [result, setResult] = useState<Result>();
   const [asked, setAsked] = useState('');
@@ -82,31 +92,18 @@ export default function Search({
   const [error, setError] = useState('');
   const [seconds, setSeconds] = useState(0);
   const [history, setHistory] = useState<Turn[]>([]);
-  const feed = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const [away, setAway] = useState(false);
+  const { feed, follow, away, setAway, bottom } = useFollowOutput(!!asked);
+  const [engine, setEngine] = useState('DeepSeek');
   const empty = !asked;
-  function bottom() {
-    const el = feed.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }
+  const suggestions = prompts[ppt ? 'ppt' : deep ? 'deep' : 'quick'];
+  const [selected, setSelected] = useState({ topic: '', text: '' });
+  const topic = selected.text === query ? selected.topic : query.trim();
   useEffect(() => {
-    if (!follow.current) return;
-    const el = feed.current;
-    if (result && el) {
-      const latest = el.querySelectorAll('article');
-      const firstLine = latest[latest.length - 1];
-      if (firstLine)
-        el.scrollTop +=
-          firstLine.getBoundingClientRect().top -
-          el.getBoundingClientRect().top -
-          64;
-      return;
-    }
-    bottom();
-  }, [steps, asked, busy, error, result]);
+    if (asked && follow.current) bottom();
+  }, [asked, history.length]);
   function reset() {
     setHistory([]);
+    setDeck(false);
     setAsked('');
     setResult(undefined);
     setSteps([]);
@@ -123,11 +120,38 @@ export default function Search({
   const run = useCallback(
     async (value: string, retry = false) => {
       const question = value.trim();
-      if (!question || current.current || !configured || !web) return;
+      if (
+        !question ||
+        current.current ||
+        busy ||
+        (!ppt && (!configured || !web))
+      )
+        return;
+      if (ppt) {
+        if (asked)
+          setHistory((old) => [
+            ...old,
+            { asked, steps, result, seconds, error, deck },
+          ]);
+        setEngine('DeepSeek');
+        setDeck(true);
+        setAsked(question);
+        setQuery('');
+        setBusy(true);
+        setError('');
+        setResult(undefined);
+        setSteps([]);
+        follow.current = true;
+        return;
+      }
+      setDeck(false);
       const controller = new AbortController();
       current.current = controller;
-      if (asked && !retry && (result || asked !== question))
-        setHistory((old) => [...old, { asked, steps, result, seconds, error }]);
+      if (asked && !retry && (deck || result || asked !== question))
+        setHistory((old) => [
+          ...old,
+          { asked, steps, result, seconds, error, deck },
+        ]);
       follow.current = true;
       setAway(false);
       setQuery('');
@@ -165,6 +189,14 @@ export default function Search({
             const position = event.id
               ? old.findIndex((s) => s.id === event.id)
               : -1;
+            if (event.delta) {
+              const draft = {
+                ...event,
+                detail: (old[position]?.detail || '') + event.delta,
+              };
+              if (position < 0) return [...old, draft];
+              return old.map((s, i) => (i === position ? draft : s));
+            }
             if (position < 0) return [...old, event];
             const updated = old.slice();
             updated[position] = event;
@@ -187,10 +219,22 @@ export default function Search({
         setSeconds(Math.round((performance.now() - start) / 1000));
       }
     },
-    [asked, configured, deep, error, result, seconds, steps, web],
+    [
+      asked,
+      busy,
+      ppt,
+      deck,
+      configured,
+      deep,
+      error,
+      result,
+      seconds,
+      steps,
+      web,
+    ],
   );
 
-  const turns = [...history, { asked, steps, result, seconds, error }];
+  const turns = [...history, { asked, steps, result, seconds, error, deck }];
   return (
     <main className={styles.workspace}>
       <header className={styles.header} data-empty={empty}>
@@ -217,16 +261,7 @@ export default function Search({
         </Link>
       </header>
       {!empty && (
-        <div
-          className={styles.feed}
-          ref={feed}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            follow.current =
-              el.scrollHeight - el.clientHeight - el.scrollTop < 56;
-            setAway(!follow.current);
-          }}
-        >
+        <div className={styles.feed} ref={feed}>
           <div className={styles.column}>
             {turns.map((turn, i) => {
               const last = i === history.length;
@@ -234,27 +269,43 @@ export default function Search({
               return (
                 <div className={styles.turn} key={i}>
                   <div className={styles.bubble}>{turn.asked}</div>
-                  <Progress
-                    steps={turn.steps}
-                    seconds={turn.seconds}
-                    busy={running}
-                    status={
-                      turn.result ? '已完成' : turn.error ? '未完成' : '已停止'
-                    }
-                  />
-                  {turn.result && (
-                    <Report result={turn.result} asked={turn.asked} />
-                  )}
-                  {last && !running && (!turn.result || turn.error) && (
-                    <div className="mt-4 text-sm" role="alert">
-                      {turn.error || '本次搜索已停止。'}{' '}
-                      <button
-                        onClick={() => void run(asked, true)}
-                        className="text-sky-400"
-                      >
-                        重试
-                      </button>
-                    </div>
+                  {turn.deck ? (
+                    <Presentation
+                      prompt={turn.asked}
+                      onEngine={last ? setEngine : undefined}
+                      onFinish={() => {
+                        if (last) setBusy(false);
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <Progress
+                        steps={turn.steps}
+                        seconds={turn.seconds}
+                        busy={running}
+                        status={
+                          turn.result
+                            ? '已完成'
+                            : turn.error
+                              ? '未完成'
+                              : '已停止'
+                        }
+                      />
+                      {turn.result && (
+                        <Report result={turn.result} asked={turn.asked} />
+                      )}
+                      {last && !running && (!turn.result || turn.error) && (
+                        <div className="mt-4 text-sm" role="alert">
+                          {turn.error || '本次搜索已停止。'}{' '}
+                          <button
+                            onClick={() => void run(asked, true)}
+                            className="text-sky-400"
+                          >
+                            重试
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               );
@@ -265,7 +316,11 @@ export default function Search({
       <div className={styles.dock + (empty ? ' ' + styles.empty : '')}>
         {empty && (
           <h1 className="mb-7 text-center text-[26px] font-semibold tracking-tight sm:text-[30px]">
-            今天想研究什么？
+            {ppt
+              ? '今天想做什么演示？'
+              : deep
+                ? '想深入分析什么？'
+                : '今天想研究什么？'}
           </h1>
         )}
         <form
@@ -284,11 +339,15 @@ export default function Search({
               aria-label="搜索问题"
               value={query}
               placeholder={
-                empty
-                  ? '输入问题，让 RWKV 联网研究'
-                  : busy
-                    ? '可以先写下一个问题…'
-                    : '提出新问题，开始独立检索'
+                ppt
+                  ? '输入主题和页数，例如「AI Agent 入门，8 页」'
+                  : empty
+                    ? deep
+                      ? '输入研究主题，例如「大模型推理成本近三年的变化」'
+                      : '输入问题，例如「AI Agent 是什么？」'
+                    : busy
+                      ? '可以先写下一个问题…'
+                      : '提出新问题，开始独立检索'
               }
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -320,19 +379,37 @@ export default function Search({
                 <button
                   type="button"
                   key={label}
-                  aria-pressed={deep === !!i}
+                  aria-pressed={!ppt && deep === !!i}
                   disabled={busy}
-                  onClick={() => setDeep(!!i)}
+                  onClick={() => {
+                    setPpt(false);
+                    setDeep(!!i);
+                  }}
                 >
                   <Icon size={15} />
                   {label}
                 </button>
               );
             })}
-            <span className="ml-auto mr-2 text-xs font-medium text-neutral-400">
-              RWKV
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={ppt}
+              onClick={() => setPpt(true)}
+            >
+              <Slides size={15} />
+              PPT
+            </button>
+            <span className="ml-auto mr-2 text-xs font-medium text-neutral-400 max-sm:invisible max-sm:w-0">
+              {busy
+                ? deck
+                  ? engine
+                  : 'RWKV'
+                : ppt
+                  ? 'DeepSeek + RWKV'
+                  : 'RWKV'}
             </span>
-            {busy ? (
+            {busy && !deck ? (
               <button
                 className={styles.send}
                 key="stop"
@@ -347,15 +424,46 @@ export default function Search({
                 key="send"
                 className={styles.send}
                 type="submit"
-                disabled={!query.trim() || !configured || !web}
-                aria-label="开始搜索"
+                disabled={
+                  busy || !query.trim() || (!ppt && (!configured || !web))
+                }
+                aria-label={ppt ? '生成 PPT' : '开始搜索'}
               >
                 <ArrowUp size={19} />
               </button>
             )}
           </div>
         </form>
-        {!configured || !web ? (
+        {empty && topic.length < 120 && !topic.includes('\n') && (
+          <div aria-label="场景提示词" role="group" className={styles.prompts}>
+            {suggestions.map(([label, example, template]) => {
+              const count = ppt
+                ? topic.match(/(?:^|[，,、\s])([0-9]{1,2})\s*页(?:$|[，,、\s])/)
+                : null;
+              const subject = count
+                ? topic.replace(count[0], ' ').trim()
+                : topic;
+              const text = (
+                count ? template.replace(/\d+ 页/, count[1] + ' 页') : template
+              ).replace('$', () => subject || example);
+              return (
+                <button
+                  type="button"
+                  key={label}
+                  title={text}
+                  onClick={() => {
+                    setSelected({ topic, text });
+                    setQuery(text);
+                    input.current?.focus();
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {ppt ? null : !configured || !web ? (
           <p className="mt-2 text-center text-xs text-amber-300" role="alert">
             请配置{' '}
             {[!configured && 'RWKV_API_KEY', !web && 'SEARXNG_API_URL']

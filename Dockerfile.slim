@@ -1,15 +1,22 @@
 # syntax=docker/dockerfile:1
-FROM node:24-trixie-slim AS dependencies
+FROM node:24-trixie-slim AS manifests
 WORKDIR /home/rwkv-deepresearch
-RUN npm install --global pnpm@11.14.0
+RUN npm install --global pnpm@12.30.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json ./apps/web/
+COPY apps/slidepilot/package.json ./apps/slidepilot/
 COPY packages/pdf/package.json ./packages/pdf/
+FROM manifests AS slides
+RUN pnpm --filter @rwkv-deepresearch/slidepilot install --prod --frozen-lockfile
+
+FROM manifests AS dependencies
 RUN pnpm install --frozen-lockfile
 
 FROM dependencies AS builder
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY tsconfig.base.json ./
+COPY apps/slidepilot ./apps/slidepilot
+RUN pnpm ppt:build
 COPY apps/web ./apps/web
 COPY packages/pdf ./packages/pdf
 RUN pnpm build && test -f apps/web/.next/standalone/apps/web/server.js
@@ -28,7 +35,11 @@ RUN --mount=type=bind,from=dependencies,source=/home/rwkv-deepresearch,target=/w
     && mkdir -p /home/rwkv-deepresearch/data /home/rwkv-deepresearch/uploads
 
 COPY --from=builder /home/rwkv-deepresearch/apps/web/.next/standalone/ ./
+COPY --from=slides /home/rwkv-deepresearch/node_modules ./node_modules
+COPY --from=slides /home/rwkv-deepresearch/apps/slidepilot ./apps/slidepilot
+COPY --from=builder /home/rwkv-deepresearch/apps/slidepilot/dist ./apps/slidepilot/dist
+COPY --chmod=755 scripts/start-web.sh ./scripts/start-web.sh
 
 EXPOSE 3000
 ENTRYPOINT ["tini", "-g", "--"]
-CMD ["node", "apps/web/server.js"]
+CMD ["./scripts/start-web.sh"]

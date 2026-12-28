@@ -49,7 +49,13 @@ export async function rankEvidence(
   return hints;
 }
 
-export const RWKV_MODEL = 'rwkv7-g1n-13.3b';
+export const RWKV_MODEL = process.env.RWKV_MODEL?.trim() || 'rwkv7-g1n-13.3b';
+
+// 默认沿用官方网关；设置 RWKV_BASE_URL 可指向局域网推理机（如 http://192.168.0.115:8104）。
+const RWKV_COMPLETIONS_URL =
+  (process.env.RWKV_BASE_URL?.trim() || 'https://i.rwkvos.com/v1')
+    .replace(/\/+$/, '')
+    .replace(/\/v1(?:\/completions)?$/, '') + '/v1/completions';
 
 export async function rwkvBatch(
   prompts: string[],
@@ -57,13 +63,14 @@ export async function rwkvBatch(
   maxTokens: number,
   timeout = 90000,
   caller?: AbortSignal,
+  onText?: (index: number, delta: string) => void,
 ) {
   const replies = Array<string>(prompts.length).fill('');
   const deadline = AbortSignal.timeout(timeout);
   const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
   for (let start = 0; start < prompts.length; start += 4) {
     const prompt = prompts.slice(start, start + 4);
-    const response = await fetch('https://i.rwkvos.com/v1/completions', {
+    const response = await fetch(RWKV_COMPLETIONS_URL, {
       method: 'POST',
       redirect: 'error',
       signal,
@@ -76,10 +83,49 @@ export async function rwkvBatch(
         prompt,
         temperature: 0,
         max_tokens: maxTokens,
-        stream: false,
+        stream: !!onText,
       }),
     });
     if (!response.ok) throw new Error('RWKV HTTP ' + response.status);
+    if (response.headers.get('content-type')?.includes('text/event-stream')) {
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = '';
+      const parts = prompt.map(() => '');
+      try {
+        read: while (true) {
+          const { value, done } = await reader.read();
+          const lines = (buffer + (value || '')).split('\n');
+          buffer = done ? '' : lines.pop()!;
+          for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const data = line.slice(5).trim();
+            if (data === '[DONE]') break read;
+            if (!data) continue;
+            for (const choice of JSON.parse(data).choices ?? []) {
+              const { index, text, finish_reason } = choice;
+              if (
+                !Number.isInteger(index) ||
+                index < 0 ||
+                index >= parts.length
+              )
+                throw Error('Invalid RWKV batch index');
+              if (typeof text === 'string' && text) {
+                parts[index] += text;
+                onText?.(start + index, text);
+              }
+              if (finish_reason === 'stop')
+                replies[start + index] = parts[index].trim();
+            }
+          }
+          if (done) break;
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      continue;
+    }
     const { choices } = await response.json();
     const seen = new Set<number>();
     for (const { index, text, finish_reason } of choices) {

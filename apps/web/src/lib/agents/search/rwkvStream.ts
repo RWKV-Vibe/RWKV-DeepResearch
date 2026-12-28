@@ -21,6 +21,7 @@ export type ResearchStep = {
     | 'finish';
   title: string;
   detail?: string;
+  delta?: string;
   url?: string;
   state?: 'running' | 'failed' | 'done';
   id?: string;

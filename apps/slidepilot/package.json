@@ -1,0 +1,39 @@
+{
+  "name": "@rwkv-deepresearch/slidepilot",
+  "version": "1.12.2",
+  "private": true,
+  "description": "SlidePilot 融合版：DeepSeek 主 Agent 负责需求、大纲、风格与兜底，RWKV 批量并发负责逐页规划、HTML 生成与修复，支持浏览器 QA、PDF/PPTX 导出。",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('src/prompts/templates','dist/prompts/templates',{recursive:true})\" && node dist/server.js",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('src/prompts/templates','dist/prompts/templates',{recursive:true})\"",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest",
+    "test:run": "vitest --run",
+    "test:offline": "vitest --run tests/harness.test.ts tests/pipeline.mock.test.ts tests/security.test.ts tests/sanitizer.test.ts tests/workers.test.ts tests/agent-charts.test.ts tests/research.test.ts",
+    "test:api": "vitest --run tests/api.test.ts",
+    "test:mock": "vitest --run tests/pipeline.mock.test.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.11.0",
+    "echarts": "6.1.0",
+    "hono": "^4.4.0",
+    "openai": "^6.9.0",
+    "playwright": "^1.59.1",
+    "pngjs": "^7.0.0",
+    "pptxgenjs": "^4.0.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.8.1",
+    "@types/pngjs": "^6.0.5",
+    "tsx": "^4.15.0",
+    "typescript": "^5.9.3",
+    "vitest": "^1.6.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

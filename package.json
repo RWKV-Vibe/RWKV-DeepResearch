@@ -5,7 +5,7 @@
   "private": true,
   "version": "1.12.2",
   "license": "MIT",
-  "packageManager": "pnpm@11.14.0",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -28,7 +28,11 @@
     "test": "pnpm test:offline",
     "setup:browser": "pnpm --filter @rwkv-deepresearch/web exec playwright install chromium --only-shell",
     "verify": "pnpm typecheck && pnpm lint && pnpm test:offline && pnpm build && pnpm test:report",
-    "verify:live": "node --import ./apps/web/scripts/env.mjs scripts/verify-live.mjs"
+    "verify:live": "node --import ./apps/web/scripts/env.mjs scripts/verify-live.mjs",
+    "ppt": "pnpm --filter @rwkv-deepresearch/slidepilot dev",
+    "ppt:build": "pnpm --filter @rwkv-deepresearch/slidepilot build",
+    "ppt:start": "pnpm --filter @rwkv-deepresearch/slidepilot start",
+    "test:ppt": "pnpm --filter @rwkv-deepresearch/slidepilot test:offline"
   },
   "devDependencies": {
     "prettier": "^3.2.5",

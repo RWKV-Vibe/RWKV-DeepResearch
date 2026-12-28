@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -15,6 +16,7 @@ import { parseEnv } from 'node:util';
 
 const root = resolve(import.meta.dirname, '..');
 const web = join(root, 'apps/web');
+const slidepilot = join(root, 'apps/slidepilot');
 process.chdir(root);
 const require = createRequire(join(web, 'package.json'));
 const home = resolve(
@@ -134,9 +136,46 @@ async function ensureSearch() {
   console.log('SearXNG ready at ' + local);
 }
 
+function startSlidePilot() {
+  if (process.env.SLIDEPILOT_DISABLE === '1') return;
+  try {
+    const requirePpt = createRequire(join(slidepilot, 'package.json'));
+    const tsc = requirePpt.resolve('typescript/bin/tsc');
+    // Compile before running: tsx/esbuild's keepNames helper breaks page.evaluate inside Playwright QA.
+    const build = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.json'], {
+      cwd: slidepilot,
+      stdio: 'inherit',
+    });
+    if (build.status !== 0) throw new Error('SlidePilot TypeScript build failed');
+    cpSync(
+      join(slidepilot, 'src/prompts/templates'),
+      join(slidepilot, 'dist/prompts/templates'),
+      { recursive: true },
+    );
+    const child = spawn(process.execPath, ['dist/server.js'], {
+      cwd: slidepilot,
+      stdio: 'inherit',
+      env: { ...process.env },
+    });
+    children.add(child);
+    child.once('error', (error) => {
+      children.delete(child);
+      console.warn('SlidePilot failed to start: ' + error.message);
+    });
+    child.once('exit', (code) => {
+      children.delete(child);
+      if (!stopping && code)
+        console.warn('SlidePilot exited with code ' + code + '; /ppt is unavailable.');
+    });
+  } catch (error) {
+    console.warn('SlidePilot not started: ' + error.message);
+  }
+}
+
 try {
   await ensureSearch();
   if (!stopping) {
+    startSlidePilot();
     const args = process.argv.slice(2);
     if (!args.some((arg) => ['-H', '--hostname'].includes(arg)))
       args.push('-H', '127.0.0.1');

@@ -37,6 +37,15 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_VERSION: pkg.version,
   },
+  async rewrites() {
+    const slidepilot = (process.env.SLIDEPILOT_URL || 'http://127.0.0.1:4321').replace(/\/+$/, '');
+    const base = (process.env.SLIDEPILOT_BASE_PATH ?? '/ppt').trim().replace(/\/+$/, '');
+    if (!base) return [];
+    return [
+      { source: base, destination: `${slidepilot}${base}` },
+      { source: `${base}/:path*`, destination: `${slidepilot}${base}/:path*` },
+    ];
+  },
   turbopack: {
     root,
   },

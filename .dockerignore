@@ -16,3 +16,7 @@ data/evaluations/
 .git
 
 /output/
+
+apps/slidepilot/dist/
+apps/slidepilot/runs-test/
+apps/slidepilot/runs/

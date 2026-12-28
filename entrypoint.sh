@@ -7,7 +7,7 @@ export SEARXNG_API_URL="${SEARXNG_API_URL:-http://127.0.0.1:8080}"
 case "${SEARXNG_API_URL%/}" in
     http://127.0.0.1:8080|http://localhost:8080)
         export SEARXNG_API_URL=http://127.0.0.1:8080 ;;
-    *) exec node apps/web/server.js ;;
+    *) exec ./scripts/start-web.sh ;;
 esac
 
 # The search worker gets only its own configuration, never model credentials.
@@ -42,6 +42,6 @@ until [ "$(curl --noproxy '*' -fs --max-time 2 -H 'X-Real-IP: 127.0.0.1' "$SEARX
 done
 
 # tini forwards signals to the process group. Stop the other worker if one exits.
-node apps/web/server.js &
+./scripts/start-web.sh &
 web_pid=$!
 wait -n "$search_pid" "$web_pid"

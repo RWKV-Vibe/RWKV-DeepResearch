@@ -1,6 +1,8 @@
 'use client';
 
-import { useRef } from 'react';
+import { useFollowOutput } from './useFollowOutput';
+import Presentation from './Presentation';
+import { useRef, useState } from 'react';
 import { ChartNoAxesCombined, BookOpen, Telescope, Files } from 'lucide-react';
 import Image from 'next/image';
 import MessageInput, { type MessageInputHandle } from './MessageInput';
@@ -33,37 +35,72 @@ const prompts = [
 ];
 
 export default function EmptyChat() {
+  const [ppt, setPpt] = useState(false);
+  const [deck, setDeck] = useState<{ prompt: string; id: number }>();
+  const [generating, setGenerating] = useState(false);
+  const { feed, bottom } = useFollowOutput(generating);
   const input = useRef<MessageInputHandle>(null);
   return (
-    <div className="flex min-h-0 flex-1 overflow-y-auto">
+    <div
+      ref={feed}
+      className="flex min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+    >
       <div className="conversation-column my-auto pb-[max(3rem,12dvh)] pt-6">
-        <Image
-          unoptimized
-          src="/swift.webp"
-          alt=""
-          width={114}
-          height={76}
-          className="mx-auto mb-4 h-auto w-24 sm:w-[114px]"
+        {!deck ? (
+          <>
+            <Image
+              unoptimized
+              src="/swift.webp"
+              alt=""
+              width={114}
+              height={76}
+              className="mx-auto mb-4 h-auto w-24 sm:w-[114px]"
+            />
+            <h1 className="mb-7 text-center text-[26px] font-semibold leading-snug tracking-tight sm:text-[32px]">
+              今天想研究什么？
+            </h1>
+          </>
+        ) : (
+          <>
+            <p className="ml-auto w-fit rounded-2xl bg-black/5 px-4 py-2 dark:bg-white/10">
+              {deck.prompt}
+            </p>
+            <Presentation
+              key={deck.id}
+              prompt={deck.prompt}
+              onFinish={() => setGenerating(false)}
+            />
+          </>
+        )}
+        <MessageInput
+          initial
+          ref={input}
+          ppt={ppt}
+          generating={generating}
+          togglePpt={() => setPpt(!ppt)}
+          generate={(prompt) => {
+            bottom();
+            setGenerating(true);
+            setDeck({ prompt, id: Date.now() });
+          }}
         />
-        <h1 className="mb-7 text-center text-[26px] font-semibold leading-snug tracking-tight sm:text-[32px]">
-          今天想研究什么？
-        </h1>
-        <MessageInput initial ref={input} />
-        <div className="mx-auto mt-5 grid w-fit grid-cols-2 gap-2 sm:flex sm:gap-2.5">
-          {prompts.map(({ label, icon: Icon, tint, text }) => (
-            <button
-              key={label}
-              title={text}
-              onClick={() => {
-                input.current?.insertPrompt(text);
-              }}
-              className="flex items-center justify-center gap-2 rounded-full border border-light-200 px-3.5 py-2 text-[13px] text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-light-secondary dark:border-dark-200 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-dark-secondary"
-            >
-              <Icon className={tint} size={15} />
-              {label}
-            </button>
-          ))}
-        </div>
+        {!ppt && (
+          <div className="mx-auto mt-5 grid w-fit grid-cols-2 gap-2 sm:flex sm:gap-2.5">
+            {prompts.map(({ label, icon: Icon, tint, text }) => (
+              <button
+                key={label}
+                title={text}
+                onClick={() => {
+                  input.current?.insertPrompt(text);
+                }}
+                className="flex items-center justify-center gap-2 rounded-full border border-light-200 px-3.5 py-2 text-[13px] text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-light-secondary dark:border-dark-200 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-dark-secondary"
+              >
+                <Icon className={tint} size={15} />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

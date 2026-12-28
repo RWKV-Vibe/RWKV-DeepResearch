@@ -1,8 +1,14 @@
 # RWKV Deep Research
 
-基于 RWKV-7 G1n 13.3B 的深度研究工具。自动拆解复杂问题，并发检索网页，批量分析原文证据，生成带引用的中文研究报告，支持导出 PDF 和 Markdown。
+输入一个问题，用 RWKV 并发检索和分析网页，得到带出处的研究报告。需要做演示时，切换到 **PPT**，由 DeepSeek 规划大纲，RWKV 并行撰写各页、推演反例，再由 SlidePilot 排版并导出。
 
-[部署指南](#部署指南) · [研究示例](#研究示例) · [常见问题](#常见问题) · [RWKV 接口与复测](docs/rwkv.md)
+[部署指南](#部署指南) · [研究示例](#研究示例) · [PPT 生成示例](#ppt-生成示例) · [常见问题](#常见问题) · [开发文档](#开发文档)
+
+| 想完成的任务 | 选择模式 | 得到什么 |
+| --- | --- | --- |
+| 核对一个事实、日期或定义 | 快速搜索 | 读取最多三个网页，给出简短回答 |
+| 比较多组数据，追溯原文 | 深入分析 | 分项结论、表格和可点击的引用，可导出 PDF、Markdown |
+| 给团队做汇报、培训或方案评审 | PPT | 逐页正文、讲稿和图表，可预览并下载 PPTX、PDF |
 
 ![RWKV 将新能源汽车问题拆成产销、新车占比和保有量三个问题，展示并发检索和网页读取进度](docs/images/rwkv-research.png)
 
@@ -32,10 +38,11 @@ cd RWKV-DeepResearch
 cp -n .env.example .env.local
 ```
 
-打开根目录的 `.env.local`，将 `RWKV_API_KEY=` 右侧填为自己的密钥，省略 `Bearer ` 前缀。首次使用内置搜索时保留 `SEARXNG_API_URL=` 为空。升级时请对照 [.env.example](.env.example) 更新配置。密钥统一使用 `RWKV_API_KEY`，端口使用 `RWKV_PORT`，超时与追踪配置统一使用 `RWKV_` 前缀。
+打开根目录的 `.env.local`，将 `RWKV_API_KEY=` 右侧填为自己的密钥，省略 `Bearer ` 前缀。首次使用内置搜索时保留 `SEARXNG_API_URL=` 为空。升级时请对照 [.env.example](.env.example) 更新配置。
 
-- **独立研究页 `/rwkv`** 只需 RWKV 密钥和可用的 SearXNG，无需配置 OpenAI 或购买搜索 API。问题与候选原文会发送给 RWKV 服务，检索词会经 SearXNG 发给搜索引擎。请避免输入敏感信息。
-- **主应用 `/`** 支持聊天、附件和长报告，模型配置另见[聊天、附件与长报告](docs/reports.md)。下面的 Compose 配置专用于独立研究页。
+- **快速搜索与深入分析**（`/rwkv`） 只需 RWKV 密钥和可用的 SearXNG，无需配置 OpenAI 或购买搜索 API。问题与候选原文会发送给 RWKV 服务，检索词会经 SearXNG 发给搜索引擎。请避免输入敏感信息。
+- **PPT**（`/rwkv?mode=ppt`）还需填写 `DEEPSEEK_API_KEY`，并确认 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 与密钥匹配。生成时自动联网查证，主题、材料和检索结果会用于模型处理。请勿提交机密数据。
+- **主应用 `/`** 支持聊天、附件和长报告，模型配置另见[聊天、附件与长报告](docs/reports.md)。下面的 Compose 配置面向研究与 PPT 功能。
 
 ### 方式一 · Docker Compose
 
@@ -71,12 +78,16 @@ pnpm dev
 
 `pnpm setup:search` 会在 `~/.local/share/rwkv-deepresearch` 安装固定版本的 SearXNG。开发模式会管理本地搜索服务（端口 4000）。已有 SearXNG 时，在 `.env.local` 填写其根地址，例如 `SEARXNG_API_URL=http://127.0.0.1:4080`，跳过 `pnpm setup:search`。Web 默认使用 3000 端口，可用 `pnpm dev --port 3100` 更改。
 
+`pnpm dev` 会同时启动 SlidePilot（默认端口 4321）。打开 [PPT 生成页](http://127.0.0.1:3000/rwkv?mode=ppt) 即可使用。修改本地 Web 端口后，记得同步修改 `SLIDEPILOT_RESEARCH_ORIGIN`，例如 `http://127.0.0.1:3100`。
+
 **源码生产部署**需要独立运行 SearXNG，并在 `.env.local` 明确配置 `SEARXNG_API_URL`。完成依赖和浏览器安装后执行以下命令。
 
 ```sh
 pnpm build
 HOSTNAME=127.0.0.1 PORT=3000 pnpm start
 ```
+
+如需 PPT 功能，请在另一个终端从仓库根目录执行 `pnpm ppt:build && pnpm ppt:start`，保持服务运行。Docker Compose 和 `pnpm dev` 已包含这一步。
 
 **对外提供访问前**，请在反向代理上配置身份验证和 HTTPS，限制请求频率，关闭流式响应缓冲并为长任务留出足够的读取时间。妥善保管 `.env.local`、数据目录和调试记录，避免他人使用你的模型额度或读取研究内容。
 
@@ -98,6 +109,57 @@ HOSTNAME=127.0.0.1 PORT=3000 pnpm start
 
 只需要核对一个事实时，可选「快速搜索」，最多读取三个网页。要限定来源，可在问题末尾附加一个域名，例如 `site:sqlite.org`。
 
+## PPT 生成示例
+
+### 从主题开始
+
+打开 [PPT 生成页](http://127.0.0.1:3000/rwkv?mode=ppt)，选择「价格展望」「工作汇报」等场景获取提示词，或直接写明听众、页数和希望回答的问题。未指定页数时默认生成 12 页。
+
+> 2027 年和 2028 年存储价格会降低吗？用 6 页对比 DRAM 和 NAND 的供需变化，区分历史数据与预测，给出采购建议。
+
+![PPT 输入框、场景提示词和 DeepSeek 与 RWKV 模型标识](docs/images/ppt-start.png)
+
+### 查看并发进度
+
+DeepSeek 先确定演示目标、叙事顺序和视觉风格。RWKV 为每页撰稿，另外为每个非封面页独立分析反例和验证方法。以下过程截图用历史任务回放，图表采用同一份材料重新生成。截图中的价格预测仅用于演示。
+
+![RWKV 同时撰写各页，显示每页响应字符数、独立推演草稿和批次进度](docs/images/ppt-parallel.png)
+
+这里的 **11 个初稿任务** 包括 6 份页面草稿和 5 份独立推演。它们可以合并在一次批量请求中。**6/6 页已响应** 表示每页都已开始返回内容，后续还有审稿和导出。此次运行有 4 份推演通过初筛，RWKV 又为两页补写案例。DeepSeek 负责全稿审校与跨页核对。
+
+### 核对图表并导出
+
+在生成页查看 ECharts 图表和讲稿。研究报告保留可点击的引用，PPT 在后台保存查证材料，幻灯片和讲稿中不列引用编号与参考文献。
+
+![生成页中的存储产品平均售价变动预测柱状图，区分传统 DRAM、HBM 和 NAND](docs/images/ppt-chart.png)
+
+完成后可以看到页数、图表数和数据点数。点击「预览」检查版式，下载 PPTX 继续编辑，或下载 PDF 分享。这个示例仍有两条核查建议未通过自动校验，正式使用前应复核相关数字和预测口径。
+
+![完成状态显示 6 页、4 张图表、9 个数据点、核查提醒和 PPTX、预览、PDF 入口](docs/images/ppt-finish.png)
+
+### 用多组数据讲清变化原因
+
+下面两页取自使用**模拟经营数据**制作的排版示例。先用折线图找出营收增量最大的区域，再用订单量和客单价解释原因。点击图片可查看大图。
+
+| 营收趋势 | 订单量对比 |
+| --- | --- |
+| [![三个区域四个季度的营收折线图，华南贡献近一半增量](docs/images/ppt-q2.png)](docs/images/ppt-q2.png) | [![三个区域四个季度的订单柱状图，华南订单增长而客单价稳定](docs/images/ppt-q3.png)](docs/images/ppt-q3.png) |
+
+可以复制下面的提示词试用。把同一指标的各组数据放在一起，保持季度顺序和单位一致，便于生成多系列图表。
+
+```text
+为区域负责人做一份 6 页季度经营复盘。以下为模拟数据，每个指标三条系列同图对比。
+第2页折线图，比较营收增量。
+华东：Q1:150万元，Q2:165万元，Q3:180万元，Q4:190万元。
+华南：Q1:90万元，Q2:105万元，Q3:130万元，Q4:150万元。
+华北：Q1:70万元，Q2:80万元，Q3:75万元，Q4:95万元。
+第3页柱状图，比较订单量。
+华东：Q1:3000单，Q2:3300单，Q3:3600单，Q4:3800单。
+华南：Q1:1800单，Q2:2100单，Q3:2600单，Q4:3000单。
+华北：Q1:1400单，Q2:1600单，Q3:1500单，Q4:1900单。
+根据营收和订单量计算客单价，解释各区增长差异，最后给出下季度行动建议。
+```
+
 ## 常见问题
 
 | 现象 | 检查方法 |
@@ -105,7 +167,8 @@ HOSTNAME=127.0.0.1 PORT=3000 pnpm start
 | 打开后要求配置其他模型 | 直接访问 `/rwkv`。若返回 404，确认当前源码包含研究页面，Docker 使用了 `compose.rwkv.yaml`。 |
 | 模型鉴权失败 | 检查根目录 `.env.local` 的密钥值和前后空格。修改后重启开发服务或重新执行 Compose 启动命令。 |
 | 检索为空 | 从 Web 服务所在环境访问 SearXNG 的 `/search?q=RWKV&format=json`，检查响应是否为 JSON、`results` 是否有内容以及上游引擎是否超时。 |
-| 进度一次性出现 | 直连本机端口对比，检查代理是否缓存了 `/api/search` 的流式响应。 |
+| PPT 无法启动或只生成示例内容 | 检查 `/ppt/api/status`、SlidePilot 进程和 `DEEPSEEK_API_KEY`。本地源码运行时检查 4321 端口是否被占用。 |
+| 进度一次性出现 | 直连本机端口对比，检查代理是否缓存了 `/api/search` 或 `/ppt/api/create-stream` 的流式响应。 |
 | PDF 导出失败或中文缺字 | 源码环境执行 `pnpm setup:browser`。Linux 还需 Chromium 系统依赖和中文字体，例如 Debian 的 `fonts-noto-cjk`。 |
 
 服务启动后，可在装好开发依赖的源码目录运行 PDF 回归测试。默认连接 3000 端口，改端口时在命令前加 `PORT=3100`。
@@ -116,6 +179,7 @@ node apps/web/tests/rwkv-pdf.mjs
 
 ## 开发文档
 
+- [SlidePilot 集成、Agent 分工、图表规则与接口](apps/slidepilot/README.md)
 - [RWKV 请求示例、命令行导出与浏览器复测](docs/rwkv.md)
 - [搜索 API](docs/API/SEARCH.md) · [系统架构](docs/architecture/README.md) · [贡献指南](CONTRIBUTING.md)
 
