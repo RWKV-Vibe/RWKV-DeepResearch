@@ -25,12 +25,34 @@ function points(chart: Chart) {
   const groups = chart.series ?? [{ name: '', values: chart.values ?? [] }];
   return groups.flatMap(({ name, values }, row) =>
     values.map((value, col) => ({
+      amount: value,
       row,
       col,
       label: [name, chart.labels[col]].filter(Boolean).join(' · '),
       value: (chart.lowerBound ? '>' : '') + value + chart.unit,
     })),
   );
+}
+
+// Report an absolute gap, never a causal claim or a relative growth rate.
+function gap(chart: Chart, a: number, b: number, language: string) {
+  const en = language.startsWith('en');
+  if (chart.lowerBound)
+    return en
+      ? 'Both figures are lower bounds. The actual gap is unknown.'
+      : '两项均为下限，无法据此判断实际差距。';
+  const d = Math.abs(a - b);
+  if (d === 0) return en ? 'The two values are equal.' : '两项数值相同。';
+  if (
+    !Number.isFinite(d) ||
+    d > Number.MAX_SAFE_INTEGER ||
+    (d > 0 && d < 0.000001)
+  )
+    return '';
+  const unit =
+    chart.unit === '%' ? (en ? ' percentage points' : ' 个百分点') : chart.unit;
+  const amount = Number(d.toFixed(6));
+  return en ? `Absolute gap: ${amount}${unit}.` : `两项相差 ${amount}${unit}。`;
 }
 
 export async function readCharts(
@@ -88,7 +110,13 @@ export async function readCharts(
     const pair = [x, y].map((p) => p.label + ' ' + p.value).join(' / ');
     plan.speakerNotes = [
       plan.speakerNotes,
-      chart.caption + ' — ' + pair + '\n' + question,
+      [
+        chart.caption + ' — ' + pair,
+        gap(chart, x.amount, y.amount, language),
+        question,
+      ]
+        .filter(Boolean)
+        .join('\n'),
     ]
       .filter(Boolean)
       .join('\n\n');

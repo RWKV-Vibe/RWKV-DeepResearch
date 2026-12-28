@@ -157,6 +157,7 @@ export default function Presentation({
         state.engine = e.status === 'start' ? 'DeepResearch' : 'DeepSeek';
         state.stage = e.message;
       }
+      if (e.step === 'agent.redraft') state.stage = e.message;
       if (e.step === 'agent.readCharts') {
         state.engine = 'RWKV 读图';
         state.stage = e.message;

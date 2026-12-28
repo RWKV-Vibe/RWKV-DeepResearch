@@ -291,3 +291,101 @@ it('skips diagrams and preserves notes on timeout', async () => {
   expect(pages[0].speakerNotes).toBe('原稿');
   expect(progress.mock.lastCall![3].message).toContain('0/1');
 });
+
+it('computes point gaps from chart values without subtracting lower bounds', async () => {
+  const charts = new Map(
+    [
+      [-3.2, 1.1],
+      [40, 50],
+      [80, 74],
+    ].map((values, i) => [
+      i + 1,
+      {
+        ...comparison,
+        series: undefined,
+        values,
+        lowerBound: i === 1,
+        unit: i === 2 ? '元' : '%',
+      },
+    ]),
+  );
+  const pages = Array.from(charts.keys(), (pageIndex) => ({
+    pageIndex,
+    speakerNotes: '',
+  }));
+  vi.mocked(rwkvComplete).mockResolvedValueOnce(
+    pages.map(() => ({
+      ok: true,
+      text: JSON.stringify({
+        a: 2,
+        b: 1,
+        question: '核算时是否采用相同的结算周期？',
+      }),
+      finishReason: null,
+    })),
+  );
+  await readCharts(pages as never, charts, 'zh-CN', vi.fn());
+  expect(pages[0].speakerNotes).toContain('相差 4.3 个百分点');
+  expect(pages[1].speakerNotes).toContain('无法据此判断实际差距');
+  expect(pages[1].speakerNotes).not.toContain('相差');
+  expect(pages[2].speakerNotes).toContain('相差 6元');
+});
+
+import { annualForecast } from '../src/renderer/charts.js';
+it('pairs each forecast with its stated year and rejects ambiguous lists', () => {
+  expect(
+    annualForecast('2026年、2027年和2028年的供需缺口预测分别为5%、5%和4%。'),
+  ).toEqual({
+    labels: ['2026年', '2027年', '2028年'],
+    values: [5, 5, 4],
+    caption: '供需缺口预测',
+    unit: '%',
+  });
+  for (const invalid of [
+    '2026年和2026年增速预测分别为5%和4%',
+    '2026年和2027年增速预测分别为5%和4%至6%',
+    '2026年和2027年增速预测分别为5%、4%和6%',
+    '2026年和2027年增速分别为5%和4%',
+  ])
+    expect(annualForecast(invalid)).toBeUndefined();
+});
+
+import { scenarioPrices } from '../src/renderer/charts.js';
+it('checks price scenarios against a common baseline and unit', () => {
+  const text =
+    '2027年传统DRAM价格基准为每GB约16美元，2028年悲观情景为4美元/GB，下跌75%；基准情景为8美元/GB，下跌50%；乐观情景为12美元/GB，下跌25%。';
+  expect(scenarioPrices(text)).toMatchObject({
+    values: [4, 8, 12],
+    unit: '美元/GB',
+  });
+  expect(scenarioPrices(text.replace('8美元', '8元'))).toBeUndefined();
+  expect(scenarioPrices(text.replace('50%', '55%'))).toBeUndefined();
+});
+
+import { compactDraft } from '../src/agent/specialists.js';
+it('checks compact rewrites for repeated placeholders and ungrounded numbers', () => {
+  const draft = {
+    lead: '华北退款需要按渠道排查',
+    points: [
+      { title: '排查退款', desc: '按渠道复核各类退款原因' },
+      { title: '核验成本', desc: '复核投放费用和新客人数' },
+    ],
+    notes:
+      '先复核退款订单与销售渠道的对应关系，再由财务人员按相同统计周期核对投放费用。',
+  };
+  const parse = () => compactDraft(JSON.stringify(draft), false, '华北退款');
+  expect(JSON.parse(parse()!).contentBlocks[1].content).toHaveLength(2);
+  draft.notes += '目标为95%。';
+  expect(parse()).toBeUndefined();
+  draft.notes = draft.notes.split('目标')[0];
+  draft.points[1].title = '排查退款';
+  expect(parse()).toBeUndefined();
+});
+
+it('recognizes an ASP forecast with a future marker', () => {
+  expect(
+    forecastSeries(
+      '报告预计，2027年传统DRAM、HBM和NAND平均售价(ASP)将分别上涨38%、96%和24%。',
+    )?.values,
+  ).toEqual([38, 96, 24]);
+});

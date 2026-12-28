@@ -65,7 +65,7 @@ export function forecastSeries(text: string, _id?: number) {
       '预计,',
     )
     .match(
-      /(?:预测|预计|预期|展望)[, ]*(20\d\d)年([\p{L}\d、和及-]{3,55}?)(平均售价|出货量|销售额|营收|产量|销量|价格)(?:\(ASP\))?分别(?:温和)?(上涨|增长|下降|下跌)(\d+(?:\.\d+)?%(?:[、及和]\d+(?:\.\d+)?%){1,5})(?=[,。;！\s]|$)/u,
+      /(?:预测|预计|预期|展望)[, ]*(20\d\d)年([\p{L}\d、和及-]{3,55}?)(平均售价|出货量|销售额|营收|产量|销量|价格)(?:\(ASP\))?将?分别(?:温和)?(上涨|增长|下降|下跌)(\d+(?:\.\d+)?%(?:[、及和]\d+(?:\.\d+)?%){1,5})(?=[,。;！\s]|$)/u,
     );
   if (!m) return;
   const labels = m[2].split(/[、和及]/);
@@ -86,6 +86,55 @@ export function forecastSeries(text: string, _id?: number) {
     unit: '%',
     caption: m[1] + ' 年' + m[3] + '变动预测',
   };
+}
+
+// Keep the three scenarios together. Percent changes are not unit prices.
+export function scenarioPrices(text: string) {
+  const m = text
+    .normalize('NFKC')
+    .match(
+      /(20\d\d)年([\p{L}\d]{2,16})价格基准为每(GB|吨|件|台)约?(\d+(?:\.\d+)?)(美元|元),(20\d\d)年悲观情景为(\d+(?:\.\d+)?)\5\/\3,下跌(\d+(?:\.\d+)?)%;基准情景为(\d+(?:\.\d+)?)\5\/\3,下跌(\d+(?:\.\d+)?)%;乐观情景为(\d+(?:\.\d+)?)\5\/\3,下跌(\d+(?:\.\d+)?)%(?=[,。;\s]|$)/u,
+    );
+  if (!m || m[6] <= m[1]) return;
+  const base = Number(m[4]);
+  const values = [Number(m[7]), Number(m[9]), Number(m[11])];
+  if (
+    !Number.isFinite(base) ||
+    base <= 0 ||
+    values.some(
+      (v, i) =>
+        !Number.isFinite(v) ||
+        v >= base ||
+        (i > 0 && v <= values[i - 1]) ||
+        Math.abs((1 - v / base) * 100 - Number(m[8 + 2 * i])) > 0.51,
+    )
+  )
+    return;
+  return {
+    labels: ['悲观', '基准', '乐观'],
+    values,
+    unit: m[5] + '/' + m[3],
+    caption: m[6] + ' 年' + m[2] + '价格情景预测',
+  };
+}
+
+// Each period must have exactly one explicit value, in source order.
+export function annualForecast(text: string) {
+  const m = text
+    .normalize('NFKC')
+    .match(
+      /((?:20\d{2}年[、和及]){1,5}20\d{2}年)的?([\p{L}]{2,14}?)预测分别为(-?\d+(?:\.\d+)?%(?:[、和及]-?\d+(?:\.\d+)?%){1,5})(?=[,;。\s]|$)/u,
+    );
+  if (!m) return;
+  const labels = m[1].split(/[、和及]/);
+  const values = m[3].split(/[、和及]/).map((v) => Number(v.slice(0, -1)));
+  if (
+    values.length !== labels.length ||
+    !values.every(Number.isFinite) ||
+    labels.some((l, i) => i > 0 && l <= labels[i - 1])
+  )
+    return;
+  return { labels, values, unit: '%', caption: m[2] + '预测' };
 }
 
 // Require a repeated metric and the same unit, with no missing or guessed values.
@@ -293,6 +342,34 @@ export function selectCharts(
           used.add(bounds.caption);
           break;
         }
+        const scenarios = scenarioPrices(e.text);
+        if (
+          scenarios &&
+          !used.has(scenarios.caption) &&
+          copy.includes('情景') &&
+          copy.includes(scenarios.caption.slice(0, 4)) &&
+          scenarios.values.every((v) =>
+            new RegExp(
+              '(?:^|[^0-9.])' + String(v).replace('.', '\\.') + '(?![0-9.%])',
+            ).test(copy),
+          )
+        ) {
+          charts.set(p.pageIndex, { ...theme, ...scenarios, kind: 'bar' });
+          used.add(scenarios.caption);
+          break;
+        }
+        const forecast = annualForecast(e.text);
+        if (
+          forecast &&
+          !used.has(JSON.stringify(forecast)) &&
+          copy.includes(forecast.caption.slice(0, -2)) &&
+          forecast.labels.some((label) => copy.includes(label.slice(0, 4))) &&
+          forecast.values.some((v) => copy.includes(String(v) + '%'))
+        ) {
+          charts.set(p.pageIndex, { ...theme, ...forecast, kind: 'line' });
+          used.add(JSON.stringify(forecast));
+          break;
+        }
         const history = historicalSeries(e.text);
         if (
           history &&
@@ -434,7 +511,18 @@ export function renderChart(c: Chart) {
         series: groups.map((g, i) => ({
           name: g.name,
           type: c.kind,
-          data: g.values,
+          data:
+            c.kind === 'line' && groups.length > 1
+              ? g.values.map((value, col) => ({
+                  value,
+                  label: {
+                    position:
+                      value === Math.min(...groups.map((s) => s.values[col]))
+                        ? 'bottom'
+                        : 'top',
+                  },
+                }))
+              : g.values,
           barMaxWidth: 54,
           symbolSize: 9,
           lineStyle: { width: 3 },
@@ -446,7 +534,7 @@ export function renderChart(c: Chart) {
           label: {
             show: true,
             formatter: (c.lowerBound ? '>' : '') + '{c}' + c.unit,
-            position: i === 1 && c.kind === 'line' ? 'bottom' : 'top',
+            position: 'top',
             fontWeight: 700,
             fontSize: groups.length > 1 || c.labels.length > 7 ? 13 : 17,
             color: c.ink,
